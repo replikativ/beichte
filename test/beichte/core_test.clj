@@ -142,6 +142,15 @@
 
 (defn- pure-helper [x] (+ x 1))
 (defn- impure-helper [x] (println x) x)
+(defn- random-helper [] (rand))
+
+(declare recursive-neighbor)
+(defn- recursive-root [depth]
+  (when (pos? depth) (recursive-neighbor (dec depth)))
+  (println depth))
+
+(defn- recursive-neighbor [depth]
+  (when (pos? depth) (recursive-root (dec depth))))
 
 (deftest var-analysis
   (testing "known pure vars"
@@ -297,6 +306,19 @@
 ;; ================================================================
 ;; Public API surface
 ;; ================================================================
+
+(deftest level-analysis-does-not-cache-empty-flags
+  (let [ctx (b/make-context)]
+    (b/analyze-var #'random-helper ctx)
+    (is (contains? (:flags (b/analyze-var-full #'random-helper ctx)) :random))))
+
+(deftest recursive-source-cache-keeps-transitive-effects
+  (let [ctx (b/make-context)]
+    (is (= :io (b/analyze-var #'recursive-root ctx)))
+    (is (= :io (b/analyze-var #'recursive-neighbor ctx))))
+  (let [ctx (b/make-context)]
+    (is (= :io (:effect (b/analyze-var-full #'recursive-root ctx))))
+    (is (= :io (:effect (b/analyze-var-full #'recursive-neighbor ctx))))))
 
 (deftest public-api
   (testing "levels constant"

@@ -116,23 +116,25 @@
         (if (map? reg-val) (:effect reg-val) reg-val)))))
 
 (defn- cached-descriptor
-  "Look up an entry's full effect descriptor (with flags)."
+  "Look up a full descriptor. A source analysis that cached only the
+  level has no evidence about the flags."
   [{:keys [registry cache]} entry]
   (let [cached (get @cache entry)]
-    (cond
-      (nil? cached)
+    (if (map? cached)
+      cached
       (let [reg-val (registry/lookup registry entry)]
         (cond
           (nil? reg-val)     nil
           (map? reg-val)     reg-val
-          :else              (effect/effect reg-val)))
-      (map? cached) cached
-      :else         (effect/effect cached))))
+          :else              (effect/effect reg-val))))))
 
-(defn- cache-effect!
-  "Cache an analysis result (level or descriptor)."
-  [{:keys [cache]} entry val]
-  (swap! cache assoc entry val)
+(defn- cache-root-effect!
+  "A nested source result can break a cycle at an ancestor and omit its
+  effects. Publish only summaries computed with an empty ancestor set."
+  [{:keys [cache]} visited entry val]
+  (when (empty? visited)
+    (swap! cache update entry
+           (fn [previous] (if (map? previous) previous val))))
   val)
 
 ;; ================================================================
@@ -158,9 +160,10 @@
   (let [v (or (:var ast) (:the-var ast))]
     (if-let [known (cached-effect analysis v)]
       known
-      (if-let [analyzed (analyze-var-source analysis v)]
-        (cache-effect! analysis v (infer-effect analysis (conj visited v) analyzed))
-        (cache-effect! analysis v :io)))))
+      (cache-root-effect! analysis visited v
+                          (if-let [analyzed (analyze-var-source analysis v)]
+                            (infer-effect analysis (conj visited v) analyzed)
+                            :io)))))
 
 (defn infer-effect
   "Infer the effect level of an AST node.
@@ -317,11 +320,11 @@
                      (contains? random-vars v) (conj :random))]
     (if-let [known (cached-descriptor analysis v)]
       (update known :flags into base-flags)
-      (cache-effect! analysis v
-                     (if-let [analyzed (analyze-var-source analysis v)]
-                       (update (infer-descriptor analysis (conj visited v) analyzed)
-                               :flags into base-flags)
-                       (effect/effect :io base-flags))))))
+      (cache-root-effect! analysis visited v
+                          (if-let [analyzed (analyze-var-source analysis v)]
+                            (update (infer-descriptor analysis (conj visited v) analyzed)
+                                    :flags into base-flags)
+                            (effect/effect :io base-flags))))))
 
 (defn infer-descriptor
   "Infer the full effect descriptor of an AST node.
