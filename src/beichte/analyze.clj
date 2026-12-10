@@ -137,6 +137,53 @@
            (fn [previous] (if (map? previous) previous val))))
   val)
 
+(defn- call-target
+  "Identify an immutable lexical alias without using a local's type tag
+  as evidence about the function it holds. A loop binding can be rebound."
+  [node]
+  (case (:op node)
+    :with-meta (recur (:expr node))
+    :local (if (and (= :let (:local node)) (not (:assignable? node)))
+             (if-let [init (get-in node [:env :locals (:form node) :init])]
+               (recur init)
+               node)
+             node)
+    node))
+
+(defn- known-call-target?
+  [target]
+  (case (:op target)
+    (:var :the-var :fn :map :vector :set) true
+    :const (contains? #{:keyword :map :vector :set} (:type target))
+    :local (contains? #{:fn :letfn} (:local target))
+    false))
+
+(defn- unknown-letfn?
+  "Lexical recursion is known only when the enclosing bindings are functions.
+  Raw letfn* can bind arbitrary values."
+  [bindings]
+  (some #(not= :fn (:op (call-target (:init %)))) bindings))
+
+(def ^:private unknown-call-effect (effect/effect :io #{:unknown-call}))
+
+(defn- unknown-call?
+  [{:keys [args] callee :fn}]
+  (let [target (call-target callee)]
+    (or (not (known-call-target? target))
+        (when-let [positions (get registry/callback-positions (:var target))]
+          (let [callbacks (cond
+                            (= :all positions) args
+                            (= :first-if-multiple positions) (when (next args) (take 1 args))
+                            (map? positions) (keep #(get args %) (get positions (count args)))
+                            :else (keep #(get args %) positions))]
+            (some (fn [arg]
+                    (let [callback (call-target arg)]
+                      (or (not (known-call-target? callback))
+                          ;; Applying a higher-order function as a callback
+                          ;; requires evidence about its own callable operands.
+                          (contains? registry/callback-positions (:var callback)))))
+                  callbacks))))))
+
 ;; ================================================================
 ;; AST effect inference (level-only, fast path)
 ;; ================================================================
@@ -206,9 +253,10 @@
 
          :local (if (:assignable? ast) :local :pure)
 
-         (:invoke :prim-invoke) (effect/join
-                                 (infer-effect analysis visited (:fn ast))
-                                 (infer-effects-join analysis visited args))
+         (:invoke :prim-invoke) (if (unknown-call? ast)
+                                  :io
+                                  (effect/join (infer-effect analysis visited (:fn ast))
+                                               (infer-effects-join analysis visited args)))
 
          :try (effect/join-all
                [(infer-effect analysis visited (:body ast))
@@ -287,9 +335,10 @@
                  (infer-effects-join analysis visited (:thens ast))
                  (infer-effect analysis visited (:default ast))])
 
-         :letfn (effect/join
-                 (infer-effects-join analysis visited (:bindings ast))
-                 (infer-effect analysis visited (:body ast)))
+         :letfn (if (unknown-letfn? (:bindings ast))
+                  :io
+                  (effect/join (infer-effects-join analysis visited (:bindings ast))
+                               (infer-effect analysis visited (:body ast))))
 
          :method (infer-effect analysis visited (:body ast))
 
@@ -374,9 +423,12 @@
                   (effect/effect :local)
                   effect/pure)
 
-         (:invoke :prim-invoke) (effect/effect-join
-                                 (infer-descriptor analysis visited (:fn ast))
-                                 (infer-descriptors-join analysis visited args))
+         (:invoke :prim-invoke) (let [desc (effect/effect-join
+                                            (infer-descriptor analysis visited (:fn ast))
+                                            (infer-descriptors-join analysis visited args))]
+                                  (if (unknown-call? ast)
+                                    (effect/effect-join desc unknown-call-effect)
+                                    desc))
 
          :try (effect/effect-join-all
                [(infer-descriptor analysis visited (:body ast))
@@ -460,9 +512,12 @@
                  (infer-descriptors-join analysis visited (:thens ast))
                  (infer-descriptor analysis visited (:default ast))])
 
-         :letfn (effect/effect-join
-                 (infer-descriptors-join analysis visited (:bindings ast))
-                 (infer-descriptor analysis visited (:body ast)))
+         :letfn (let [desc (effect/effect-join
+                            (infer-descriptors-join analysis visited (:bindings ast))
+                            (infer-descriptor analysis visited (:body ast)))]
+                  (if (unknown-letfn? (:bindings ast))
+                    (effect/effect-join desc unknown-call-effect)
+                    desc))
 
          :method (infer-descriptor analysis visited (:body ast))
 

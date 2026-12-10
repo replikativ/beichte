@@ -129,6 +129,50 @@
   (testing "impurity propagates through if"
     (is (= :io (b/analyze '(if true (println "yes") 0))))))
 
+(deftest unknown-callable-effects
+  (doseq [form ['(callback x)
+                '(let [f callback] (f x))
+                '(let [f (identity callback)] (f x))
+                '(letfn* [f callback] (f x))
+                '(loop [f inc n 1]
+                   (if (pos? n) (recur callback (dec n)) (f x)))
+                '(mapv callback xs)
+                '(let [map-alias mapv] (map-alias callback xs))
+                '(reduce callback 0 xs)
+                '(sort-by identity callback xs)
+                '(apply callback xs)
+                '(apply mapv [callback xs])
+                '(into [] callback xs)]]
+    (let [opts {:locals '#{callback x xs} :source-resolver nil}]
+      (is (= :io (b/analyze form opts)) (pr-str form))
+      (is (= (effect/effect :io #{:unknown-call})
+             (b/analyze-full form opts))
+          (pr-str form))))
+  (is (= :io (b/analyze '(fn [callback x] (callback x)))))
+  (is (= :pure (b/analyze 'callback {:locals '#{callback}}))
+      "Reading a local is distinct from invoking it"))
+
+(deftest known-callable-effects
+  (doseq [form ['(let [f inc g f] (g 1))
+                '(let [f (fn [x] (inc x))] (f 1))
+                '(letfn [(step [n] (if (pos? n) (step (dec n)) n))] (step 4))
+                '(letfn [(even-step [n] (if (zero? n) true (odd-step (dec n))))
+                         (odd-step [n] (if (zero? n) false (even-step (dec n))))]
+                   (even-step 4))
+                '((fn self [n] (if (pos? n) (self (dec n)) n)) 4)
+                '(mapv inc [1 2])
+                '(mapv :id [{:id 1}])
+                '(let [f inc] (mapv f [1]))
+                '(reduce + 0 [1 2])
+                '(apply inc [1])
+                '(into [] [1])]]
+    (is (= :pure (b/analyze form)) (pr-str form))
+    (is (= effect/pure (b/analyze-full form)) (pr-str form)))
+  (is (= (effect/effect :io)
+         (b/analyze-full '(let [f println] (mapv f [1])))))
+  (is (= (effect/effect :pure #{:random})
+         (b/analyze-full '(let [f rand] (mapv f [1]))))))
+
 (deftest local-mutation-expressions
   (testing "aset is :local"
     (is (= :local (b/analyze '(aset (int-array 10) 0 42)))))

@@ -40,6 +40,35 @@
   [registry entry]
   (get registry entry))
 
+(def ^:no-doc callback-positions
+  "Core operations whose effects depend on callable operands. Positions can
+  apply to every arity, depend on the arity, or cover all operands."
+  (merge
+   (zipmap [#'clojure.core/map #'clojure.core/mapv #'clojure.core/map-indexed
+            #'clojure.core/filter #'clojure.core/filterv #'clojure.core/remove
+            #'clojure.core/reduce #'clojure.core/reduce-kv #'clojure.core/reductions
+            #'clojure.core/apply #'clojure.core/partial #'clojure.core/complement
+            #'clojure.core/fnil #'clojure.core/memoize
+            #'clojure.core/some #'clojure.core/every? #'clojure.core/not-every? #'clojure.core/not-any?
+            #'clojure.core/keep #'clojure.core/keep-indexed #'clojure.core/take-while
+            #'clojure.core/drop-while #'clojure.core/partition-by #'clojure.core/group-by
+            #'clojure.core/iterate #'clojure.core/merge-with
+            #'clojure.core/sorted-map-by #'clojure.core/sorted-set-by]
+           (repeat [0]))
+   (zipmap [#'clojure.core/swap! #'clojure.core/swap-vals! #'clojure.core/alter
+            #'clojure.core/commute #'clojure.core/send #'clojure.core/send-off
+            #'clojure.core/alter-var-root #'clojure.core/vary-meta #'clojure.core/vswap!]
+           (repeat [1]))
+   {#'clojure.core/comp :all
+    #'clojure.core/juxt :all
+    #'clojure.core/into {3 [1]}
+    #'clojure.core/sequence :first-if-multiple
+    #'clojure.core/repeatedly {1 [0] 2 [1]}
+    #'clojure.core/sort {2 [0]}
+    #'clojure.core/sort-by {2 [0] 3 [0 1]}
+    #'clojure.core/update [2]
+    #'clojure.core/update-in [2]}))
+
 ;; ================================================================
 ;; Clojure core: pre-annotated effect registry
 ;; ================================================================
