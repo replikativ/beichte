@@ -1,7 +1,7 @@
 (ns beichte.registry
   "Immutable effect registry for known vars, classes, and methods.
 
-  The registry is a persistent map from entries to effect levels.
+  The registry maps entries to effect levels or full effect descriptors.
   Entries can be:
     - Vars:           #'clojure.core/+
     - Class strings:  \"java.lang.Math\"
@@ -16,11 +16,18 @@
 ;; ================================================================
 
 (defn make-registry
-  "Create a registry from a map of {entry -> effect-level}.
-  Validates all effect levels."
+  "Create a registry whose values are effect levels or descriptors
+  {:effect level :flags #{keyword …}}. Consumers of custom flags must
+  include them in their admission rules."
   [entries]
-  (doseq [[k v] entries]
-    (effect/level-index v))
+  (doseq [[entry value] entries]
+    (if (map? value)
+      (let [{:keys [effect flags]} value]
+        (effect/level-index effect)
+        (when-not (and (set? flags) (every? keyword? flags))
+          (throw (ex-info "Expected a set of effect flag keywords"
+                          {:entry entry :flags flags}))))
+      (effect/level-index value)))
   entries)
 
 (defn with-entries
@@ -29,7 +36,7 @@
   (make-registry (merge registry entries)))
 
 (defn lookup
-  "Look up an entry's effect level. Returns nil if unknown."
+  "Look up an entry's registered level or descriptor. Returns nil if unknown."
   [registry entry]
   (get registry entry))
 

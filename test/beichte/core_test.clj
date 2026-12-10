@@ -236,6 +236,31 @@
 ;; Context (explicit caching)
 ;; ================================================================
 
+(deftest declared-effect-descriptors
+  (let [trace-op (effect/effect :pure #{::trace-op})
+        host-op (effect/effect :local #{::host-op})
+        class-op (effect/effect :pure #{::class-op})
+        registry (b/extend-registry (b/default-registry)
+                                    {#'pure-helper trace-op
+                                     ["java.lang.String" 'length] host-op
+                                     "java.lang.String" class-op})
+        ctx (b/make-context {:registry registry :source-resolver nil})
+        body '(letfn [(step [n]
+                        (if (zero? n)
+                          (beichte.core-test/pure-helper 1)
+                          (+ (.length "s") (step (dec n)))))]
+                (step 2))]
+    (is (= :local (b/analyze body ctx)))
+    (is (= (effect/effect :local #{::trace-op ::host-op})
+           (b/analyze-full body ctx)))
+    (is (= trace-op (b/analyze-var-full #'pure-helper ctx)))
+    (is (= class-op (b/analyze-full 'java.lang.String ctx)))
+    (is (= :pure (b/analyze '(+ 1 2) ctx))))
+  (is (thrown? clojure.lang.ExceptionInfo
+               (b/make-registry {:op {:effect :pure :flags [:trace-op]}})))
+  (is (thrown? clojure.lang.ExceptionInfo
+               (b/make-registry {:op {:effect :unsupported :flags #{}}}))))
+
 (deftest context-caching
   (testing "context reuses cached results"
     (let [ctx (b/make-context)]

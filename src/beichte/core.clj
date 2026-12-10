@@ -208,7 +208,7 @@
   (registry/default-registry))
 
 (defn make-registry
-  "Create a custom registry from a map of {entry → effect-level}.
+  "Create a custom registry of effect levels or full effect descriptors.
   Entries can be vars, [class method] pairs, or class name strings."
   [entries]
   (registry/make-registry entries))

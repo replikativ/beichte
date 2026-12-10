@@ -69,7 +69,7 @@
 (defn make-analysis
   "Create a fresh analysis state.
   - registry: immutable map of known effects (level or descriptor)
-  - cache: atom of {entry -> effect-level}, populated during analysis"
+  - cache: atom of {entry -> effect level or descriptor}, populated during analysis"
   ([registry]
    (make-analysis registry {}))
   ([registry options]
@@ -352,9 +352,8 @@
 
          :const
          (case (:type ast)
-           :class (let [class-str (pr-str (:form ast))
-                        known (cached-effect analysis class-str)]
-                    (if (nil? known) (effect/effect :io) (effect/effect (or known :pure))))
+           :class (or (cached-descriptor analysis (pr-str (:form ast)))
+                      (effect/effect :io))
            (:vector :map :set :nil :number :keyword :string :bool :constant :var :type :record :seq :fn :char :regex :unknown) effect/pure)
 
          :def
