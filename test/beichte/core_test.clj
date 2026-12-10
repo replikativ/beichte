@@ -129,6 +129,50 @@
   (testing "impurity propagates through if"
     (is (= :io (b/analyze '(if true (println "yes") 0))))))
 
+(deftest unknown-callable-effects
+  (doseq [form ['(callback x)
+                '(let [f callback] (f x))
+                '(let [f (identity callback)] (f x))
+                '(letfn* [f callback] (f x))
+                '(loop [f inc n 1]
+                   (if (pos? n) (recur callback (dec n)) (f x)))
+                '(mapv callback xs)
+                '(let [map-alias mapv] (map-alias callback xs))
+                '(reduce callback 0 xs)
+                '(sort-by identity callback xs)
+                '(apply callback xs)
+                '(apply mapv [callback xs])
+                '(into [] callback xs)]]
+    (let [opts {:locals '#{callback x xs} :source-resolver nil}]
+      (is (= :io (b/analyze form opts)) (pr-str form))
+      (is (= (effect/effect :io #{:unknown-call})
+             (b/analyze-full form opts))
+          (pr-str form))))
+  (is (= :io (b/analyze '(fn [callback x] (callback x)))))
+  (is (= :pure (b/analyze 'callback {:locals '#{callback}}))
+      "Reading a local is distinct from invoking it"))
+
+(deftest known-callable-effects
+  (doseq [form ['(let [f inc g f] (g 1))
+                '(let [f (fn [x] (inc x))] (f 1))
+                '(letfn [(step [n] (if (pos? n) (step (dec n)) n))] (step 4))
+                '(letfn [(even-step [n] (if (zero? n) true (odd-step (dec n))))
+                         (odd-step [n] (if (zero? n) false (even-step (dec n))))]
+                   (even-step 4))
+                '((fn self [n] (if (pos? n) (self (dec n)) n)) 4)
+                '(mapv inc [1 2])
+                '(mapv :id [{:id 1}])
+                '(let [f inc] (mapv f [1]))
+                '(reduce + 0 [1 2])
+                '(apply inc [1])
+                '(into [] [1])]]
+    (is (= :pure (b/analyze form)) (pr-str form))
+    (is (= effect/pure (b/analyze-full form)) (pr-str form)))
+  (is (= (effect/effect :io)
+         (b/analyze-full '(let [f println] (mapv f [1])))))
+  (is (= (effect/effect :pure #{:random})
+         (b/analyze-full '(let [f rand] (mapv f [1]))))))
+
 (deftest local-mutation-expressions
   (testing "aset is :local"
     (is (= :local (b/analyze '(aset (int-array 10) 0 42)))))
@@ -142,6 +186,15 @@
 
 (defn- pure-helper [x] (+ x 1))
 (defn- impure-helper [x] (println x) x)
+(defn- random-helper [] (rand))
+
+(declare recursive-neighbor)
+(defn- recursive-root [depth]
+  (when (pos? depth) (recursive-neighbor (dec depth)))
+  (println depth))
+
+(defn- recursive-neighbor [depth]
+  (when (pos? depth) (recursive-root (dec depth))))
 
 (deftest var-analysis
   (testing "known pure vars"
@@ -236,6 +289,31 @@
 ;; Context (explicit caching)
 ;; ================================================================
 
+(deftest declared-effect-descriptors
+  (let [trace-op (effect/effect :pure #{::trace-op})
+        host-op (effect/effect :local #{::host-op})
+        class-op (effect/effect :pure #{::class-op})
+        registry (b/extend-registry (b/default-registry)
+                                    {#'pure-helper trace-op
+                                     ["java.lang.String" 'length] host-op
+                                     "java.lang.String" class-op})
+        ctx (b/make-context {:registry registry :source-resolver nil})
+        body '(letfn [(step [n]
+                        (if (zero? n)
+                          (beichte.core-test/pure-helper 1)
+                          (+ (.length "s") (step (dec n)))))]
+                (step 2))]
+    (is (= :local (b/analyze body ctx)))
+    (is (= (effect/effect :local #{::trace-op ::host-op})
+           (b/analyze-full body ctx)))
+    (is (= trace-op (b/analyze-var-full #'pure-helper ctx)))
+    (is (= class-op (b/analyze-full 'java.lang.String ctx)))
+    (is (= :pure (b/analyze '(+ 1 2) ctx))))
+  (is (thrown? clojure.lang.ExceptionInfo
+               (b/make-registry {:op {:effect :pure :flags [:trace-op]}})))
+  (is (thrown? clojure.lang.ExceptionInfo
+               (b/make-registry {:op {:effect :unsupported :flags #{}}}))))
+
 (deftest context-caching
   (testing "context reuses cached results"
     (let [ctx (b/make-context)]
@@ -272,6 +350,19 @@
 ;; ================================================================
 ;; Public API surface
 ;; ================================================================
+
+(deftest level-analysis-does-not-cache-empty-flags
+  (let [ctx (b/make-context)]
+    (b/analyze-var #'random-helper ctx)
+    (is (contains? (:flags (b/analyze-var-full #'random-helper ctx)) :random))))
+
+(deftest recursive-source-cache-keeps-transitive-effects
+  (let [ctx (b/make-context)]
+    (is (= :io (b/analyze-var #'recursive-root ctx)))
+    (is (= :io (b/analyze-var #'recursive-neighbor ctx))))
+  (let [ctx (b/make-context)]
+    (is (= :io (:effect (b/analyze-var-full #'recursive-root ctx))))
+    (is (= :io (:effect (b/analyze-var-full #'recursive-neighbor ctx))))))
 
 (deftest public-api
   (testing "levels constant"

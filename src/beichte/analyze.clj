@@ -69,7 +69,7 @@
 (defn make-analysis
   "Create a fresh analysis state.
   - registry: immutable map of known effects (level or descriptor)
-  - cache: atom of {entry -> effect-level}, populated during analysis"
+  - cache: atom of {entry -> effect level or descriptor}, populated during analysis"
   ([registry]
    (make-analysis registry {}))
   ([registry options]
@@ -116,24 +116,73 @@
         (if (map? reg-val) (:effect reg-val) reg-val)))))
 
 (defn- cached-descriptor
-  "Look up an entry's full effect descriptor (with flags)."
+  "Look up a full descriptor. A source analysis that cached only the
+  level has no evidence about the flags."
   [{:keys [registry cache]} entry]
   (let [cached (get @cache entry)]
-    (cond
-      (nil? cached)
+    (if (map? cached)
+      cached
       (let [reg-val (registry/lookup registry entry)]
         (cond
           (nil? reg-val)     nil
           (map? reg-val)     reg-val
-          :else              (effect/effect reg-val)))
-      (map? cached) cached
-      :else         (effect/effect cached))))
+          :else              (effect/effect reg-val))))))
 
-(defn- cache-effect!
-  "Cache an analysis result (level or descriptor)."
-  [{:keys [cache]} entry val]
-  (swap! cache assoc entry val)
+(defn- cache-root-effect!
+  "A nested source result can break a cycle at an ancestor and omit its
+  effects. Publish only summaries computed with an empty ancestor set."
+  [{:keys [cache]} visited entry val]
+  (when (empty? visited)
+    (swap! cache update entry
+           (fn [previous] (if (map? previous) previous val))))
   val)
+
+(defn- call-target
+  "Identify an immutable lexical alias without using a local's type tag
+  as evidence about the function it holds. A loop binding can be rebound."
+  [node]
+  (case (:op node)
+    :with-meta (recur (:expr node))
+    :local (if (and (= :let (:local node)) (not (:assignable? node)))
+             (if-let [init (get-in node [:env :locals (:form node) :init])]
+               (recur init)
+               node)
+             node)
+    node))
+
+(defn- known-call-target?
+  [target]
+  (case (:op target)
+    (:var :the-var :fn :map :vector :set) true
+    :const (contains? #{:keyword :map :vector :set} (:type target))
+    :local (contains? #{:fn :letfn} (:local target))
+    false))
+
+(defn- unknown-letfn?
+  "Lexical recursion is known only when the enclosing bindings are functions.
+  Raw letfn* can bind arbitrary values."
+  [bindings]
+  (some #(not= :fn (:op (call-target (:init %)))) bindings))
+
+(def ^:private unknown-call-effect (effect/effect :io #{:unknown-call}))
+
+(defn- unknown-call?
+  [{:keys [args] callee :fn}]
+  (let [target (call-target callee)]
+    (or (not (known-call-target? target))
+        (when-let [positions (get registry/callback-positions (:var target))]
+          (let [callbacks (cond
+                            (= :all positions) args
+                            (= :first-if-multiple positions) (when (next args) (take 1 args))
+                            (map? positions) (keep #(get args %) (get positions (count args)))
+                            :else (keep #(get args %) positions))]
+            (some (fn [arg]
+                    (let [callback (call-target arg)]
+                      (or (not (known-call-target? callback))
+                          ;; Applying a higher-order function as a callback
+                          ;; requires evidence about its own callable operands.
+                          (contains? registry/callback-positions (:var callback)))))
+                  callbacks))))))
 
 ;; ================================================================
 ;; AST effect inference (level-only, fast path)
@@ -158,9 +207,10 @@
   (let [v (or (:var ast) (:the-var ast))]
     (if-let [known (cached-effect analysis v)]
       known
-      (if-let [analyzed (analyze-var-source analysis v)]
-        (cache-effect! analysis v (infer-effect analysis (conj visited v) analyzed))
-        (cache-effect! analysis v :io)))))
+      (cache-root-effect! analysis visited v
+                          (if-let [analyzed (analyze-var-source analysis v)]
+                            (infer-effect analysis (conj visited v) analyzed)
+                            :io)))))
 
 (defn infer-effect
   "Infer the effect level of an AST node.
@@ -203,9 +253,10 @@
 
          :local (if (:assignable? ast) :local :pure)
 
-         (:invoke :prim-invoke) (effect/join
-                                 (infer-effect analysis visited (:fn ast))
-                                 (infer-effects-join analysis visited args))
+         (:invoke :prim-invoke) (if (unknown-call? ast)
+                                  :io
+                                  (effect/join (infer-effect analysis visited (:fn ast))
+                                               (infer-effects-join analysis visited args)))
 
          :try (effect/join-all
                [(infer-effect analysis visited (:body ast))
@@ -284,9 +335,10 @@
                  (infer-effects-join analysis visited (:thens ast))
                  (infer-effect analysis visited (:default ast))])
 
-         :letfn (effect/join
-                 (infer-effects-join analysis visited (:bindings ast))
-                 (infer-effect analysis visited (:body ast)))
+         :letfn (if (unknown-letfn? (:bindings ast))
+                  :io
+                  (effect/join (infer-effects-join analysis visited (:bindings ast))
+                               (infer-effect analysis visited (:body ast))))
 
          :method (infer-effect analysis visited (:body ast))
 
@@ -317,11 +369,11 @@
                      (contains? random-vars v) (conj :random))]
     (if-let [known (cached-descriptor analysis v)]
       (update known :flags into base-flags)
-      (cache-effect! analysis v
-                     (if-let [analyzed (analyze-var-source analysis v)]
-                       (update (infer-descriptor analysis (conj visited v) analyzed)
-                               :flags into base-flags)
-                       (effect/effect :io base-flags))))))
+      (cache-root-effect! analysis visited v
+                          (if-let [analyzed (analyze-var-source analysis v)]
+                            (update (infer-descriptor analysis (conj visited v) analyzed)
+                                    :flags into base-flags)
+                            (effect/effect :io base-flags))))))
 
 (defn infer-descriptor
   "Infer the full effect descriptor of an AST node.
@@ -352,9 +404,8 @@
 
          :const
          (case (:type ast)
-           :class (let [class-str (pr-str (:form ast))
-                        known (cached-effect analysis class-str)]
-                    (if (nil? known) (effect/effect :io) (effect/effect (or known :pure))))
+           :class (or (cached-descriptor analysis (pr-str (:form ast)))
+                      (effect/effect :io))
            (:vector :map :set :nil :number :keyword :string :bool :constant :var :type :record :seq :fn :char :regex :unknown) effect/pure)
 
          :def
@@ -372,9 +423,12 @@
                   (effect/effect :local)
                   effect/pure)
 
-         (:invoke :prim-invoke) (effect/effect-join
-                                 (infer-descriptor analysis visited (:fn ast))
-                                 (infer-descriptors-join analysis visited args))
+         (:invoke :prim-invoke) (let [desc (effect/effect-join
+                                            (infer-descriptor analysis visited (:fn ast))
+                                            (infer-descriptors-join analysis visited args))]
+                                  (if (unknown-call? ast)
+                                    (effect/effect-join desc unknown-call-effect)
+                                    desc))
 
          :try (effect/effect-join-all
                [(infer-descriptor analysis visited (:body ast))
@@ -458,9 +512,12 @@
                  (infer-descriptors-join analysis visited (:thens ast))
                  (infer-descriptor analysis visited (:default ast))])
 
-         :letfn (effect/effect-join
-                 (infer-descriptors-join analysis visited (:bindings ast))
-                 (infer-descriptor analysis visited (:body ast)))
+         :letfn (let [desc (effect/effect-join
+                            (infer-descriptors-join analysis visited (:bindings ast))
+                            (infer-descriptor analysis visited (:body ast)))]
+                  (if (unknown-letfn? (:bindings ast))
+                    (effect/effect-join desc unknown-call-effect)
+                    desc))
 
          :method (infer-descriptor analysis visited (:body ast))
 

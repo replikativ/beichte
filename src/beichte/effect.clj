@@ -25,6 +25,7 @@
   - :random    — uses randomness (nondeterministic)
   - :reflects  — uses reflection (cannot AOT / cannot optimize)
   - :allocates — heap allocates (relevant for real-time / GPU scratch)
+  - :unknown-call — the effects of a callable operand could not be resolved
 
   Flags propagate via set union through the call graph.
   Compilation targets can declare which flags they tolerate."
@@ -69,7 +70,7 @@
 
 (def ^:const known-flags
   "Known feature flags."
-  #{:throws :random :reflects :allocates})
+  #{:throws :random :reflects :allocates :unknown-call})
 
 (defn valid-flag?
   "True if flag is a recognized feature flag."

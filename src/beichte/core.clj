@@ -91,7 +91,7 @@
   "Infer the full effect descriptor of a Clojure expression.
 
   Returns {:effect :level, :flags #{...}} where flags are orthogonal
-  properties like :throws, :random, :reflects, :allocates.
+  properties like :throws, :random, :reflects, :allocates, :unknown-call.
 
   Options: same as analyze, including :locals for compiler IR."
   ([expr] (ana/analyze-expr-full expr {}))
@@ -180,7 +180,7 @@
   effect/levels)
 
 (def flags
-  "Known feature flags: #{:throws :random :reflects :allocates}"
+  "Known feature flags: #{:throws :random :reflects :allocates :unknown-call}"
   effect/known-flags)
 
 (defn join
@@ -208,7 +208,7 @@
   (registry/default-registry))
 
 (defn make-registry
-  "Create a custom registry from a map of {entry → effect-level}.
+  "Create a custom registry of effect levels or full effect descriptors.
   Entries can be vars, [class method] pairs, or class name strings."
   [entries]
   (registry/make-registry entries))

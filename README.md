@@ -125,9 +125,10 @@ This is analogous to Haskell's IO monad for tracking effects, but as an
 external analysis rather than a type system feature. The lattice is finite
 and small, so fixpoint computation is trivial.
 
-Higher-order functions like `map` and `filter` are annotated as `:pure`
-themselves. When you write `(map println xs)`, the overall effect is
-`:io` because beichte joins the effects of the function and all arguments.
+Higher-order functions like `map` and `filter` incorporate the effects of
+their callback arguments. For example, `(map println xs)` is `:io`.
+An unresolved callable such as the argument in `(fn [f x] (f x))`
+is also classified as `:io`, with the `:unknown-call` feature flag.
 
 ## For Compiler Builders
 
