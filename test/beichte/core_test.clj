@@ -384,10 +384,17 @@
   (testing "budget-for convenience"
     (is (= :pure (b/budget-for :ad)))))
 
+(deftest string-conversion-contract
+  (doseq [form ['(str "step-" 42) '(fn [x] (str x)) '(String/valueOf [1])
+                '(let [convert str] (convert 42)) '(mapv str [1 2])]]
+    (is (= :pure (b/analyze form {:source-resolver nil})) (pr-str form)))
+  (doseq [form ['(str (println 1)) '(str (mapv println [1]))
+                '(fn [f] (str (f))) '(String/valueOf (read-line))]]
+    (is (= :io (b/analyze form {:source-resolver nil})) (pr-str form))))
+
 (deftest captured-printing-has-open-dispatch
   (doseq [form ['(pr-str (with-meta [1 2] {:type :custom/printer}))
-                '(str (with-meta [1] {:type :custom/printer}))
-                '(format "%s" 1) '(String/valueOf [1])
+                '(format "%s" 1)
                 '(String/format "%s" (object-array [1]))
                 '(prn-str 1) '(print-str 1) '(println-str 1)
                 '(let [printer pr-str] (printer 1))

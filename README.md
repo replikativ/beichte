@@ -130,13 +130,17 @@ their callback arguments. For example, `(map println xs)` is `:io`.
 An unresolved callable such as the argument in `(fn [f x] (f x))`
 is also classified as `:io`, with the `:unknown-call` feature flag.
 
-Output capture still permits calls to user code. The default registry
-classifies `pr-str`, `prn-str`, `print-str`, `println-str`, `str` and `format`
-as `:io`. Even a vector can have metadata selecting a custom
-`print-method`. Java `String.valueOf`, `String.format` and `IFn.applyTo`
-also lack a general purity guarantee. This is conservative even for
-scalar arguments. A compiler with stronger argument type information
-can supply a narrower contract for a specific call.
+The default registry treats `str` and Java `String.valueOf` as `:pure`.
+As with equality and hashing, this assumes well-behaved implementations.
+Beichte does not verify `toString` or code it invokes, including custom
+printers reached through collection conversion. Argument effects still
+propagate, so `(str (read-line))` is `:io`. A compiler that duplicates or
+moves calls across dynamic bindings may need a stricter registry.
+
+Captured printing (`pr-str`, `prn-str`, `print-str`, `println-str`) and
+`format` remain `:io` because they support extensible printers and
+`Formattable` callbacks. Java `String.format` and `IFn.applyTo` likewise
+have no default purity guarantee.
 
 A `:pure` descriptor alone provides no guarantee of termination, bounded
 cost or allocation identity. Check those conditions independently before
