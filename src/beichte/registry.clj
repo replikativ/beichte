@@ -116,8 +116,8 @@
    #'clojure.core/nil? #'clojure.core/some?
 
    ;; Strings
-   #'clojure.core/str #'clojure.core/subs #'clojure.core/name #'clojure.core/namespace
-   #'clojure.core/string? #'clojure.core/char? #'clojure.core/format
+   #'clojure.core/subs #'clojure.core/name #'clojure.core/namespace
+   #'clojure.core/string? #'clojure.core/char?
    #'clojure.core/symbol #'clojure.core/keyword
    #'clojure.core/symbol? #'clojure.core/keyword?
    #'clojure.core/simple-symbol? #'clojure.core/qualified-symbol?
@@ -200,8 +200,6 @@
    #'clojure.core/hash-unordered-coll #'clojure.core/mix-collection-hash
 
    ;; Misc pure
-   #'clojure.core/pr-str #'clojure.core/prn-str #'clojure.core/print-str
-   #'clojure.core/with-out-str ;; captures output into string — pure result
    #'clojure.core/re-pattern #'clojure.core/re-matches #'clojure.core/re-find
    #'clojure.core/re-seq #'clojure.core/re-groups
 
@@ -211,8 +209,7 @@
    #'clojure.core/*print-meta* #'clojure.core/*print-namespace-maps*
 
    ;; Spread/list* internals (used by apply, need to break recursion)
-   #'clojure.core/spread
-   #'clojure.core/pr])
+   #'clojure.core/spread])
 
 (def ^:private core-local-vars
   "clojure.core vars that perform local mutation only.
@@ -270,6 +267,14 @@
   "clojure.core vars that perform I/O."
   [#'clojure.core/println #'clojure.core/print
    #'clojure.core/prn #'clojure.core/pr
+   ;; Capturing output does not close print-method or print-dup dispatch.
+   ;; Both can invoke arbitrary user code, even for a metadata-tagged vector.
+   #'clojure.core/pr-str #'clojure.core/prn-str
+   #'clojure.core/print-str #'clojure.core/println-str
+   ;; Object conversion can reach Formattable, toString, and ultimately
+   ;; print-method. The registry does not distinguish overloads.
+   #'clojure.core/str #'clojure.core/format
+   #'clojure.core/with-out-str
    #'clojure.core/printf #'clojure.core/newline #'clojure.core/flush
    #'clojure.core/read #'clojure.core/read-string
    #'clojure.core/slurp #'clojure.core/spit
@@ -408,7 +413,6 @@
    ["clojure.lang.IChunkedSeq" 'chunkedFirst] :pure
    ["clojure.lang.IChunkedSeq" 'chunkedMore] :pure
    ["clojure.lang.Indexed" 'nth] :pure
-   ["clojure.lang.IFn" 'applyTo] :pure
    ["clojure.lang.Var" 'pushThreadBindings] :mutation
    ["clojure.lang.Var" 'popThreadBindings] :mutation
 
@@ -429,8 +433,6 @@
    ["java.lang.String" 'hashCode] :pure
    ["java.lang.String" 'compareTo] :pure
    ["java.lang.String" 'toCharArray] :pure
-   ["java.lang.String" 'valueOf] :pure
-   ["java.lang.String" 'format] :pure
    ["java.lang.String" 'concat] :pure
    ["java.lang.String" 'isEmpty] :pure
    ["java.lang.String" 'matches] :pure

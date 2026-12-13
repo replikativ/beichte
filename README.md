@@ -130,6 +130,18 @@ their callback arguments. For example, `(map println xs)` is `:io`.
 An unresolved callable such as the argument in `(fn [f x] (f x))`
 is also classified as `:io`, with the `:unknown-call` feature flag.
 
+Output capture still permits calls to user code. The default registry
+classifies `pr-str`, `prn-str`, `print-str`, `println-str`, `str` and `format`
+as `:io`. Even a vector can have metadata selecting a custom
+`print-method`. Java `String.valueOf`, `String.format` and `IFn.applyTo`
+also lack a general purity guarantee. This is conservative even for
+scalar arguments. A compiler with stronger argument type information
+can supply a narrower contract for a specific call.
+
+A `:pure` descriptor alone provides no guarantee of termination, bounded
+cost or allocation identity. Check those conditions independently before
+moving computations across control flow or duplicating them.
+
 ## For Compiler Builders
 
 Beichte provides effect budgets for common compilation targets:
