@@ -116,8 +116,8 @@
    #'clojure.core/nil? #'clojure.core/some?
 
    ;; Strings
-   #'clojure.core/str #'clojure.core/subs #'clojure.core/name #'clojure.core/namespace
-   #'clojure.core/string? #'clojure.core/char? #'clojure.core/format
+   #'clojure.core/subs #'clojure.core/name #'clojure.core/namespace
+   #'clojure.core/string? #'clojure.core/char?
    #'clojure.core/symbol #'clojure.core/keyword
    #'clojure.core/symbol? #'clojure.core/keyword?
    #'clojure.core/simple-symbol? #'clojure.core/qualified-symbol?
@@ -271,6 +271,9 @@
    ;; Both can invoke arbitrary user code, even for a metadata-tagged vector.
    #'clojure.core/pr-str #'clojure.core/prn-str
    #'clojure.core/print-str #'clojure.core/println-str
+   ;; Object conversion can reach Formattable, toString, and ultimately
+   ;; print-method. The registry does not distinguish overloads.
+   #'clojure.core/str #'clojure.core/format
    #'clojure.core/with-out-str
    #'clojure.core/printf #'clojure.core/newline #'clojure.core/flush
    #'clojure.core/read #'clojure.core/read-string
@@ -410,7 +413,6 @@
    ["clojure.lang.IChunkedSeq" 'chunkedFirst] :pure
    ["clojure.lang.IChunkedSeq" 'chunkedMore] :pure
    ["clojure.lang.Indexed" 'nth] :pure
-   ["clojure.lang.IFn" 'applyTo] :pure
    ["clojure.lang.Var" 'pushThreadBindings] :mutation
    ["clojure.lang.Var" 'popThreadBindings] :mutation
 
@@ -431,8 +433,6 @@
    ["java.lang.String" 'hashCode] :pure
    ["java.lang.String" 'compareTo] :pure
    ["java.lang.String" 'toCharArray] :pure
-   ["java.lang.String" 'valueOf] :pure
-   ["java.lang.String" 'format] :pure
    ["java.lang.String" 'concat] :pure
    ["java.lang.String" 'isEmpty] :pure
    ["java.lang.String" 'matches] :pure
