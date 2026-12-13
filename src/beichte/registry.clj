@@ -200,8 +200,6 @@
    #'clojure.core/hash-unordered-coll #'clojure.core/mix-collection-hash
 
    ;; Misc pure
-   #'clojure.core/pr-str #'clojure.core/prn-str #'clojure.core/print-str
-   #'clojure.core/with-out-str ;; captures output into string — pure result
    #'clojure.core/re-pattern #'clojure.core/re-matches #'clojure.core/re-find
    #'clojure.core/re-seq #'clojure.core/re-groups
 
@@ -211,8 +209,7 @@
    #'clojure.core/*print-meta* #'clojure.core/*print-namespace-maps*
 
    ;; Spread/list* internals (used by apply, need to break recursion)
-   #'clojure.core/spread
-   #'clojure.core/pr])
+   #'clojure.core/spread])
 
 (def ^:private core-local-vars
   "clojure.core vars that perform local mutation only.
@@ -270,6 +267,11 @@
   "clojure.core vars that perform I/O."
   [#'clojure.core/println #'clojure.core/print
    #'clojure.core/prn #'clojure.core/pr
+   ;; Capturing output does not close print-method or print-dup dispatch.
+   ;; Both can invoke arbitrary user code, even for a metadata-tagged vector.
+   #'clojure.core/pr-str #'clojure.core/prn-str
+   #'clojure.core/print-str #'clojure.core/println-str
+   #'clojure.core/with-out-str
    #'clojure.core/printf #'clojure.core/newline #'clojure.core/flush
    #'clojure.core/read #'clojure.core/read-string
    #'clojure.core/slurp #'clojure.core/spit

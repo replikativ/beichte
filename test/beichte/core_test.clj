@@ -383,3 +383,10 @@
 
   (testing "budget-for convenience"
     (is (= :pure (b/budget-for :ad)))))
+
+(deftest captured-printing-has-open-dispatch
+  (doseq [form ['(pr-str (with-meta [1 2] {:type :custom/printer}))
+                '(prn-str 1) '(print-str 1) '(println-str 1)
+                '(let [printer pr-str] (printer 1))
+                '(mapv pr-str [1 2])]]
+    (is (= :io (b/analyze form {:source-resolver nil})) (pr-str form))))
