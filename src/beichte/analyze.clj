@@ -17,9 +17,11 @@
             [beichte.registry :as registry]
             [clojure.tools.analyzer :as ana]
             [clojure.tools.analyzer.jvm :as jvm]
+            [clojure.tools.analyzer.env :as env]
             [clojure.java.io :as io])
   (:import (java.io LineNumberReader InputStreamReader PushbackReader)
-           (clojure.lang RT)))
+           (java.util IdentityHashMap)
+           (clojure.lang Namespace RT)))
 
 ;; ================================================================
 ;; Source retrieval
@@ -86,6 +88,42 @@
   ([]
    (make-analysis (registry/default-registry))))
 
+(defn- namespace-inputs []
+  ;; Namespace maps and aliases are immutable snapshots. Var metadata and
+  ;; roots stay live through the Var references in the analyzer's map.
+  (let [inputs (IdentityHashMap.)]
+    (doseq [^Namespace n (all-ns)]
+      (.put inputs n [(.getMappings n) (.getAliases n)]))
+    inputs))
+
+(defn- unchanged? [^IdentityHashMap inputs]
+  (loop [remaining (all-ns) seen 0]
+    (if-let [^Namespace n (first remaining)]
+      (let [pair (.get inputs n)]
+        (and pair
+             (identical? (nth pair 0) (.getMappings n))
+             (identical? (nth pair 1) (.getAliases n))
+             (recur (next remaining) (inc seen))))
+      (= seen (.size inputs)))))
+
+(defn- analysis-env []
+  ;; tools.analyzer.jvm 1.3.1 requests a refresh after every inline and
+  ;; after potentially namespace-changing macros. Keep its refresh points
+  ;; and its map builder. Never reuse a snapshot across top-level analyses.
+  (let [inputs (namespace-inputs)
+        initial @(jvm/global-env)]
+    (assoc initial :update-ns-map!
+           (fn []
+             (if (unchanged? inputs)
+               ;; Restore even if a pass edited the working environment.
+               (swap! env/*env* assoc :namespaces (:namespaces initial))
+               ((:update-ns-map! initial)))))))
+
+(defn- analyze-form [form local-env]
+  ;; Respect an enclosing analyzer's environment and refresh policy.
+  (env/ensure (analysis-env)
+              (jvm/analyze form local-env)))
+
 (defn- analyze-var-source
   "Analyze function declarations only, never replay type/protocol declarations.
   This optional source facility may expand macros inside a function. Compilers
@@ -101,8 +139,8 @@
                                  (seq? (last form))
                                  (contains? '#{fn fn* clojure.core/fn} (first (last form)))))]
           (when function?
-            (jvm/analyze form (assoc (jvm/empty-env)
-                                     :ns (symbol (str (:ns (meta v)))))))))
+            (analyze-form form (assoc (jvm/empty-env)
+                                      :ns (symbol (str (:ns (meta v)))))))))
       (catch Exception _ nil))))
 
 (defn- cached-effect
@@ -542,7 +580,7 @@
         env (cond-> (assoc (jvm/empty-env) :ns (symbol ns-str))
               (seq local-map) (assoc :locals local-map))
         wrapped `(fn [] ~expr)]
-    (jvm/analyze wrapped env)))
+    (analyze-form wrapped env)))
 
 (defn- resolve-analysis
   "Resolve an analysis context from opts. If :analysis is provided, use it.
