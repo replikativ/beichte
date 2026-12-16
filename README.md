@@ -101,6 +101,17 @@ many functions, create a context to reuse cached var analysis:
   (b/analyze '(unknown-helper x) ctx)) ;; => :io
 ```
 
+Within a single AST analysis, Beichte lets tools.analyzer reuse its initial
+namespace map while the loaded namespaces, mappings and aliases are unchanged.
+Macro and inline expansion still run. Each analyzer refresh checks those inputs
+and delegates to the original builder on changes. An enclosing analyzer keeps
+its own refresh policy. As with tools.analyzer, concurrent namespace edits do
+not form an atomic snapshot.
+
+This reuse ends with the analysis. The optional context above has a separate
+lifetime. Create a fresh context when changing definitions or registry contracts
+that a cached Var analysis depends on.
+
 The default source resolver reads function declarations from a Var's file and
 line. Non-function declarations (including protocols and types) are rejected
 before analysis, and reader evaluation is disabled. Function bodies can still
